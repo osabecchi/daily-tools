@@ -369,6 +369,7 @@ function beep(frequency, duration, delay = 0) {
  *      タイマーを開始するとき、全フェーズの合図音を入れた音声（WAV）を作って <audio> で再生する。
  *      <audio> の再生は画面ロック中も続くので、ロック中でも音が鳴る。
  *      （ロック中は JavaScript が止まっても、音声ファイルの中の「ピッ」は決まった時間に鳴る）
+ *      音声を使っている間は、音声の再生位置がタイマーの時計になる（端末の時計は使わない）。
  * ========================================================= */
 
 const trackAudio = new Audio();   // 音声を再生する部品（画面には出ない）
@@ -484,16 +485,8 @@ function prepareTrack() {
   soundMessage = '🔊 画面ロック中も鳴るよう、音声で再生しています';
 }
 
-// 再生する。fromSeconds：音声の何秒目から（一時停止からの再開で使う）
-function playTrack(fromSeconds) {
-  if (fromSeconds > 0) {
-    try {
-      trackAudio.currentTime = fromSeconds;
-    } catch (error) {
-      // 読み込み前などで位置を指定できなくても、アプリは止めない
-    }
-  }
-
+// 再生する（一時停止していたときは、止めた位置からそのまま続きを再生する）
+function playTrack() {
   const promise = trackAudio.play();
   if (promise && promise.catch) {
     promise.catch((error) => {
@@ -522,24 +515,26 @@ function releaseTrack() {
   state.trackOffsets = [];
 }
 
-// 「今、音声ファイルの何秒目にいるはずか」。remainingMs：今のフェーズの残り時間(ミリ秒)
-function currentTrackSeconds(remainingMs) {
-  const phase = state.phases[state.index];
-  return state.trackOffsets[state.index] + (phase.duration * 1000 - remainingMs) / 1000;
+// 音声の再生位置から、「今のフェーズ番号」と「そのフェーズの残り時間(ミリ秒)」を求める。
+// 音声で鳴らしているときは、これがタイマーの唯一の時計になる。
+// （端末の時計と音声の時計は別々に進むので、両方を数えると時間とともにズレていく。
+//   音の鳴る位置と表示を同じ時計から作れば、止まっても遅れても必ず一致する）
+function readTrackClock() {
+  const position = trackAudio.currentTime;
+  const last = state.phases.length - 1;
+
+  let index = 0;
+  while (index < last && position >= state.trackOffsets[index + 1]) index++;
+
+  const phase = state.phases[index];
+  const remainingMs = (state.trackOffsets[index] + phase.duration - position) * 1000;
+  return { index, remainingMs, finished: index === last && remainingMs <= 0 };
 }
 
-// 画面に戻ってきたとき、音声の位置がズレていたり止まっていたりしたら直す
-function syncTrack() {
-  if (!trackActive || state.status !== 'running') return;
-
-  const expected = currentTrackSeconds(state.endTime - Date.now());
-  if (Math.abs(trackAudio.currentTime - expected) > 0.5 && expected < trackAudio.duration) {
-    trackAudio.currentTime = expected;
-  }
-  if (trackAudio.paused && !trackAudio.ended) {
-    trackAudio.play().catch(() => {});
-  }
-}
+// 音声が（着信や他アプリの音などで）止められたら、タイマーも一時停止にして、音と表示を揃える
+trackAudio.addEventListener('pause', () => {
+  if (trackActive && state.status === 'running' && trackAudio.paused && !trackAudio.ended) pause();
+});
 
 /* =========================================================
  * 7. バイブ（対応端末のみ）
@@ -617,11 +612,10 @@ function releaseWakeLock() {
   wakeMessage = '';
 }
 
-// タブに戻ってきたとき、タイマー動作中なら画面ONをもう一度お願いして、音声の位置も確認する
+// タブに戻ってきたとき、タイマー動作中なら画面ONをもう一度お願いする
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.status === 'running') {
-    if (!wakeLock) requestWakeLock();
-    syncTrack();
+  if (document.visibilityState === 'visible' && state.status === 'running' && !wakeLock) {
+    requestWakeLock();
   }
 });
 
@@ -703,29 +697,36 @@ function start() {
   if (state.status === 'paused') {
     // 再開：残っていた時間から終了時刻を計算し直す
     state.endTime = Date.now() + state.remainingMs;
-    // 音声も、止めた位置から再開する
-    if (trackActive) playTrack(currentTrackSeconds(state.remainingMs));
+    // 音声も、止めた位置からそのまま再開する
+    if (trackActive) playTrack();
   } else {
     // 最初から：フェーズ一覧と音声ファイルを作って 0 番目から始める
     state.phases = buildPhases(settings);
     prepareTrack();
     enterPhase(0, Date.now());
-    if (trackActive) playTrack(0);
+    if (trackActive) playTrack();
   }
 
   state.status = 'running';
-  // 0.1秒ごとに tick を呼ぶ（1秒ごとだと表示の切り替わりが遅れて見えるため）
-  state.timerId = setInterval(tick, 100);
+  // 0.05秒ごとに tick を呼ぶ（間隔が長いと、音が鳴ってから表示が切り替わるまでが遅れて見えるため）
+  state.timerId = setInterval(tick, 50);
   requestWakeLock();
   render();
 }
 
 // 一時停止
 function pause() {
-  state.remainingMs = state.endTime - Date.now();
+  if (trackActive) {
+    // 音声を止めて、止めた位置から残り時間を求める（音と表示を同じ時計に揃える）
+    trackAudio.pause();
+    const clock = readTrackClock();
+    state.index = clock.index;
+    state.remainingMs = Math.max(0, clock.remainingMs);
+  } else {
+    state.remainingMs = state.endTime - Date.now();
+  }
   state.status = 'paused';
   clearInterval(state.timerId);
-  if (trackActive) trackAudio.pause();
   releaseWakeLock();
   render();
 }
@@ -755,20 +756,36 @@ function finish() {
 function tick() {
   const now = Date.now();
 
-  // 【ポイント】「回数を数える」のではなく「終了時刻との差」で判断する。
-  // スマホで別アプリを開くと setInterval は遅れたり止まったりするが、
-  // 時刻で計算していれば戻ってきたときに正しい位置へ追いつける。
-  // 何フェーズも過ぎていることがあるので if ではなく while で進める。
   let changed = false;
-  while (now >= state.endTime) {
-    if (state.index >= state.phases.length - 1) {
+
+  if (trackActive) {
+    // 【ポイント1】音声で鳴らしているときは、音声の再生位置を「唯一の時計」にする。
+    // 音が止まれば表示も止まり、遅れれば表示も遅れるので、音と表示は必ず一致する。
+    const clock = readTrackClock();
+    if (clock.finished) {
       finish();
       return;
     }
-    state.index++;
-    // 前のフェーズの終了時刻を次の開始時刻にする（ズレが積み重ならない）
-    state.endTime += state.phases[state.index].duration * 1000;
-    changed = true;
+    if (clock.index !== state.index) {
+      state.index = clock.index;
+      changed = true;
+    }
+    state.endTime = now + clock.remainingMs;
+  } else {
+    // 【ポイント2】音声を使わないときは、「回数を数える」のではなく「終了時刻との差」で判断する。
+    // スマホで別アプリを開くと setInterval は遅れたり止まったりするが、
+    // 時刻で計算していれば戻ってきたときに正しい位置へ追いつける。
+    // 何フェーズも過ぎていることがあるので if ではなく while で進める。
+    while (now >= state.endTime) {
+      if (state.index >= state.phases.length - 1) {
+        finish();
+        return;
+      }
+      state.index++;
+      // 前のフェーズの終了時刻を次の開始時刻にする（ズレが積み重ならない）
+      state.endTime += state.phases[state.index].duration * 1000;
+      changed = true;
+    }
   }
 
   if (changed) {
