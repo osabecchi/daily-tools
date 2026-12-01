@@ -6,7 +6,7 @@
   <title>HIITタイマー | 毎日ツール集</title>
   <!-- 共通の見た目 → このツール専用の見た目 の順に読む（後の方が優先される） -->
   <link rel="stylesheet" href="../common/base.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2026-12-01">
   <script src="../common/storage.js"></script>
   <script src="../common/theme.js"></script>
 </head>
@@ -85,15 +85,25 @@
           <label><input type="checkbox" id="vibrateCheck"> <span id="vibrateLabel">バイブ</span></label>
         </div>
 
+        <label class="field sound-offset">
+          <span>音のタイミング補正（ミリ秒）</span>
+          <input type="number" id="soundOffsetInput" step="50" min="-500" max="1000">
+        </label>
+        <p class="hint">音が画面のカウントより遅れて聞こえるときは数字を大きく、早く聞こえるときは小さく（マイナスに）します。Bluetoothイヤホンは 200〜300 くらいが目安です。</p>
+
         <p class="total">合計時間：<strong id="totalTime">-</strong></p>
         <p class="hint">準備を 0 にすると、すぐ運動から始まります。PCではスペースキーで開始／一時停止できます。</p>
         <!-- 音声ファイルの作成には上限があるので、超えるときだけ知らせる（JavaScript で表示を切り替え） -->
         <p class="hint" id="soundNote" hidden>合計が60分を超えるため、画面ロック中は音が鳴りません（画面を開いている間は鳴ります）。</p>
       </fieldset>
     </section>
+    <!-- 最新のスクリプトで動いていれば、JavaScript が「バージョン ○○」に書き換える。
+         この文のままなら、古いスクリプトが残っている（アプリを閉じて開き直す） -->
+    <p class="hint app-version" id="appVersion">古いバージョンのままです。アプリを閉じて開き直してください</p>
   </main>
 
-  <!-- HTML を全部読み込んだ後に動かすため、スクリプトは最後に置く -->
-  <script src="script.js"></script>
+  <!-- HTML を全部読み込んだ後に動かすため、スクリプトは最後に置く。
+       ?v= は版の印：スクリプトを直したら変える（スマホが古いスクリプトを使い続けるのを防ぐ） -->
+  <script src="script.js?v=2026-12-01"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
  *   1. 設定（運動・休憩・セット数・準備）と種目の一覧を読み込んで画面に表示
  *   2. 開始ボタンで「フェーズの一覧」（準備→運動→休憩→運動…）を作る
  *      このとき、全フェーズの合図音を1本の音声ファイルにまとめて作っておく
- *   3. 0.1秒ごとに残り時間を計算し、0になったら次のフェーズへ
+ *   3. 0.05秒ごとに残り時間を計算し、0になったら次のフェーズへ
  *   4. フェーズが変わる瞬間に 音・バイブ・背景色・種目名 を切り替える
  *
  * 画面ロック中も音を鳴らす仕組み
@@ -23,6 +23,9 @@
 
 const SETTINGS_KEY = 'hiit.settings';  // localStorage に保存するときの名前
 
+// このスクリプトの版。画面の下に出して、スマホが最新のスクリプトで動いているか確かめられるようにする
+const APP_VERSION = '2026-12-01';
+
 // 初めて開いたときの設定
 const DEFAULT_SETTINGS = {
   work: 20,     // 運動（秒）
@@ -31,6 +34,7 @@ const DEFAULT_SETTINGS = {
   prep: 5,      // 準備（秒）0 なら準備なし
   sound: true,  // 音を鳴らすか
   vibrate: true,// バイブするか
+  soundOffset: 0, // 音の遅れ補正（ミリ秒）。耳に届くまでの遅れ分だけ、表示を遅らせる
   exercises: [] // 種目の一覧 [{ id, name }]。セットごとに順番に使う
 };
 
@@ -40,6 +44,8 @@ const LIMITS = {
   rest: { min: 0, max: 3600 },
   sets: { min: 1, max: 99 },
   prep: { min: 0, max: 60 },
+  // 上限は音声の余白（TRACK_TAIL_SECONDS）より短くする。超えると「完了」の音が鳴り終わっても表示が進まない
+  soundOffset: { min: -500, max: 1000 },
 };
 
 // 種目の上限
@@ -110,6 +116,8 @@ const elements = {
   restInput: document.getElementById('restInput'),
   setsInput: document.getElementById('setsInput'),
   prepInput: document.getElementById('prepInput'),
+  soundOffsetInput: document.getElementById('soundOffsetInput'),
+  appVersion: document.getElementById('appVersion'),
   soundCheck: document.getElementById('soundCheck'),
   vibrateCheck: document.getElementById('vibrateCheck'),
   vibrateLabel: document.getElementById('vibrateLabel'),
@@ -185,6 +193,7 @@ function writeSettingsToForm() {
   elements.restInput.value = settings.rest;
   elements.setsInput.value = settings.sets;
   elements.prepInput.value = settings.prep;
+  elements.soundOffsetInput.value = settings.soundOffset;
   elements.soundCheck.checked = settings.sound;
   elements.vibrateCheck.checked = settings.vibrate;
 }
@@ -197,6 +206,7 @@ function readSettingsFromForm(writeBack) {
     rest: elements.restInput,
     sets: elements.setsInput,
     prep: elements.prepInput,
+    soundOffset: elements.soundOffsetInput,
   };
 
   for (const key in numberFields) {
@@ -520,7 +530,10 @@ function releaseTrack() {
 // （端末の時計と音声の時計は別々に進むので、両方を数えると時間とともにズレていく。
 //   音の鳴る位置と表示を同じ時計から作れば、止まっても遅れても必ず一致する）
 function readTrackClock() {
-  const position = trackAudio.currentTime;
+  // 再生位置は「音が出力に送られた位置」。スピーカーやBluetoothを通って耳に届くまでの遅れ分だけ、
+  // 表示を遅らせて「聞こえた音」に合わせる（補正は設定の「音のタイミング補正」）
+  const offsetSeconds = clamp(Number(settings.soundOffset) || 0, LIMITS.soundOffset.min, LIMITS.soundOffset.max) / 1000;
+  const position = Math.max(0, trackAudio.currentTime - offsetSeconds);
   const last = state.phases.length - 1;
 
   let index = 0;
@@ -984,6 +997,7 @@ function render() {
  * ========================================================= */
 
 function init() {
+  elements.appVersion.textContent = `バージョン ${APP_VERSION}`;
   writeSettingsToForm();
   renderExerciseList();
 

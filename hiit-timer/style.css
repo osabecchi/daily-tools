@@ -281,8 +281,17 @@ body.is-paused .time {
   accent-color: var(--accent);
 }
 
+.sound-offset {
+  max-width: 16em;
+  margin-top: 16px;
+}
+
 .total {
   margin: 16px 0 0;
+}
+
+.app-version {
+  text-align: center;
 }
 
 .hint {
